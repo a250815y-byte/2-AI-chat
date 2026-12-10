@@ -91,6 +91,9 @@ const characterPrompts = {
 // 直近の履歴だけをGeminiに渡す（1キャラ1チャットなので、履歴が際限なく増えるため）
 const HISTORY_LIMIT = 40;
 
+// ユーザー理解情報（記憶）の更新。返答とは別に、返答を返したあとで動かす。
+const { maybeUpdateMemory } = require('../memory');
+
 function toGeminiHistory(rows) {
     const history = rows.map(msg => ({
         role: msg.sender === 'user' ? 'user' : 'model',
@@ -109,10 +112,10 @@ router.post('/', async (req, res) => {
             return res.status(400).json({ error: 'conversationId and userMessage are required' });
         }
 
-        // 1. 会話に紐づくキャラクターを取得（リクエストの値より優先し、別キャラの設定が混ざらないようにする）
+        // 1. 会話に紐づくキャラクターとユーザーを取得（リクエストの値より優先し、別キャラの設定が混ざらないようにする）
         const { data: conversation, error: convError } = await supabase
             .from('conversations')
-            .select('character_name')
+            .select('character_name, user_id')
             .eq('id', conversationId)
             .maybeSingle();
 
@@ -161,9 +164,15 @@ router.post('/', async (req, res) => {
         // 7. フロントに返す
         res.json({ reply: aiReply });
 
+        // 8. 返答を返したあとで、会話からユーザー情報を取り出して保存する（待たない・失敗しても影響しない）
+        maybeUpdateMemory({
+            genAI, supabase, conversationId,
+            userId: conversation.user_id, characterId
+        }).catch(e => console.error('記憶の更新に失敗しました:', e.message));
+
     } catch (error) {
         console.error('AI error:', error);
-        res.status(500).json({ error: error.message });
+        if (!res.headersSent) res.status(500).json({ error: error.message });
     }
 });
 
