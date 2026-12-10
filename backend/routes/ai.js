@@ -93,6 +93,8 @@ const HISTORY_LIMIT = 40;
 
 // ユーザー理解情報（記憶）の更新。返答とは別に、返答を返したあとで動かす。
 const { maybeUpdateMemory } = require('../memory');
+// 最終会話日時と会話回数の更新
+const { touchConversation } = require('../relationship');
 
 function toGeminiHistory(rows) {
     const history = rows.map(msg => ({
@@ -164,7 +166,11 @@ router.post('/', async (req, res) => {
         // 7. フロントに返す
         res.json({ reply: aiReply });
 
-        // 8. 返答を返したあとで、会話からユーザー情報を取り出して保存する（待たない・失敗しても影響しない）
+        // 8. 返答を返したあとで、最終会話日時と会話回数を更新する（待たない・失敗しても影響しない）
+        touchConversation({ supabase, conversationId })
+            .catch(e => console.error('会話情報の更新に失敗しました:', e.message));
+
+        // 9. 会話からユーザー情報を取り出して保存し、スコアを更新する（待たない・失敗しても影響しない）
         maybeUpdateMemory({
             genAI, supabase, conversationId,
             userId: conversation.user_id, characterId
