@@ -95,6 +95,8 @@ const HISTORY_LIMIT = 40;
 const { maybeUpdateMemory } = require('../memory');
 // 最終会話日時と会話回数の更新
 const { touchConversation } = require('../relationship');
+// 記憶とスコアを返答に反映するための文脈
+const { buildRelationshipContext } = require('../context');
 
 function toGeminiHistory(rows) {
     const history = rows.map(msg => ({
@@ -117,7 +119,7 @@ router.post('/', async (req, res) => {
         // 1. 会話に紐づくキャラクターとユーザーを取得（リクエストの値より優先し、別キャラの設定が混ざらないようにする）
         const { data: conversation, error: convError } = await supabase
             .from('conversations')
-            .select('character_name, user_id')
+            .select('character_name, user_id, relationship_score, understanding_score, affection_score, last_interaction_at, emotional_history')
             .eq('id', conversationId)
             .maybeSingle();
 
@@ -144,8 +146,16 @@ router.post('/', async (req, res) => {
 
         if (userMsgError) throw userMsgError;
 
-        // 4. キャラクターのシステムプロンプトを取得
-        const systemPrompt = characterPrompts[characterId] || characterPrompts['tsumugi'];
+        // 4. キャラクターのシステムプロンプトに、この人との関係（覚えていること・スコアに応じた接し方）を付け足す
+        //    文脈の作成に失敗した場合は空になり、通常のキャラクタープロンプトだけで返答する
+        const basePrompt = characterPrompts[characterId] || characterPrompts['tsumugi'];
+        const relationshipContext = await buildRelationshipContext({
+            supabase, conversation, userId: conversation.user_id, characterId
+        });
+        const systemPrompt = relationshipContext ? basePrompt + '\n\n' + relationshipContext : basePrompt;
+
+        // 動作確認用: Render の環境変数 DEBUG_CONTEXT=1 のときだけ、付け足した文脈をログに出す（個人情報を含むので、確認後は外す）
+        if (process.env.DEBUG_CONTEXT === '1') console.log('--- 関係性の文脈 ---\n' + relationshipContext);
 
         // 5. Geminiに送信
         const model = genAI.getGenerativeModel({
